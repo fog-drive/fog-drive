@@ -1,0 +1,4 @@
+/target/
+*.log
+/fog-drive.toml
+/.workbuddy/

@@ -1,0 +1,26 @@
+[workspace]
+members = [
+	"crates/fog-drive-meta",
+	"crates/fog-drive-storage",
+	"crates/fog-drive-core",
+	"crates/fog-drive-server",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+async-trait = "0.1"
+blake3 = "1"
+object_store = "0.14.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+slatedb = "0.18.1"
+thiserror = "1"
+tokio = { version = "1.47", features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }
+toml = "0.8"
+axum = "0.8"

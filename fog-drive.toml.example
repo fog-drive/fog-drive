@@ -1,0 +1,54 @@
+[server]
+listen = "127.0.0.1:8420"
+
+# M0 keeps metadata on one backend. Use "file" for local verification;
+# switch scheme to "s3" for an S3-compatible backend after confirming credentials.
+[meta]
+scheme = "file"
+path = "/var/lib/fog-drive/meta"
+prefix = "cluster-main"
+
+[data]
+scheme = "file"
+name = "vol-local"
+root = "/var/lib/fog-drive/data"
+
+# MinIO example:
+# [meta]
+# scheme = "s3"
+# endpoint = "http://127.0.0.1:9000"
+# bucket = "fog-meta"
+# prefix = "cluster-main"
+# region = "us-east-1"
+# access_key_id = "minioadmin"
+# secret_access_key = "minioadmin"
+#
+# [data]
+# scheme = "s3"
+# name = "vol-minio"
+# endpoint = "http://127.0.0.1:9000"
+# bucket = "fog-data"
+# prefix = "blocks"
+# region = "us-east-1"
+# access_key_id = "minioadmin"
+# secret_access_key = "minioadmin"
+
+# Qiniu Kodo example (S3-compatible, path-style; region must match the bucket):
+# [meta]
+# scheme = "s3"
+# endpoint = "https://s3.cn-south-1.qiniucs.com"
+# bucket = "your-s3-bucket-name"
+# prefix = "cluster-main"
+# region = "cn-south-1"
+# access_key_id = "your-access-key"
+# secret_access_key = "your-secret-key"
+#
+# [data]
+# scheme = "s3"
+# name = "vol-qiniu"
+# endpoint = "https://s3.cn-south-1.qiniucs.com"
+# bucket = "your-s3-bucket-name"
+# prefix = "blocks"
+# region = "cn-south-1"
+# access_key_id = "your-access-key"
+# secret_access_key = "your-secret-key"

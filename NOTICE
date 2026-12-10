@@ -1,0 +1,51 @@
+fog-drive
+Copyright (C) 2026 <copyright holder>
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along
+with this program. If not, see <https://www.gnu.org/licenses/>.
+
+---
+
+This project is also available under a commercial license. If the AGPL-3.0
+terms do not fit your use case (for example, embedding fog-drive in a
+closed-source product, or an internal policy that prohibits AGPL software),
+contact <license@example.com> to obtain a commercial license.
+
+---
+
+THIRD-PARTY NOTICES
+
+This product includes software developed by third parties. The following
+components are used under their respective licenses, all of which are
+compatible with the AGPL-3.0:
+
+  slatedb                 Apache License 2.0
+  object_store            Apache License 2.0
+  tokio                   MIT License
+  axum                    MIT License
+  tonic                   MIT License
+  zstd                    BSD 3-Clause / MIT
+  chacha20poly1305        Apache License 2.0 / MIT
+  blake3                  CC0-1.0 / Apache License 2.0
+  serde                   Apache License 2.0 / MIT
+
+Full license texts for these components are available in the `licenses/`
+directory of the official source distribution and at the following locations:
+
+  Apache License 2.0      https://www.apache.org/licenses/LICENSE-2.0
+  MIT License             https://opensource.org/licenses/MIT
+  BSD 3-Clause License    https://opensource.org/licenses/BSD-3-Clause
+  CC0 1.0 Universal       https://creativecommons.org/publicdomain/zero/1.0/
+
+This list is maintained by hand and may not include every transitive
+dependency. An authoritative machine-generated list can be produced with
+`cargo deny list` or `cargo about`.
