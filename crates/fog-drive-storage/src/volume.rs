@@ -8,6 +8,8 @@ pub enum StorageError {
 	Io(#[from] std::io::Error),
 	#[error("invalid object key: {0}")]
 	InvalidKey(String),
+	#[error("codec: {0}")]
+	Codec(String),
 }
 
 /// One bucket/prefix (or local directory) that can hold data blocks.

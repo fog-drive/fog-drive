@@ -43,8 +43,8 @@ pub fn chunk_key(inode: u64, chunk: u32) -> Vec<u8> {
 	key
 }
 
-pub fn slice_key(slice_id: u64) -> Vec<u8> {
-	let mut key = Vec::with_capacity(10);
+pub fn slice_key(slice_id: u128) -> Vec<u8> {
+	let mut key = Vec::with_capacity(22);
 	key.extend_from_slice(b"s/");
 	key.extend_from_slice(&slice_id.to_be_bytes());
 	key
@@ -54,6 +54,15 @@ pub fn block_key(block_id: &[u8; 32]) -> Vec<u8> {
 	let mut key = Vec::with_capacity(34);
 	key.extend_from_slice(b"b/");
 	key.extend_from_slice(block_id);
+	key
+}
+
+/// Prefix of every chunk record of one inode: `c/{inode:u64}/`.
+pub fn chunk_prefix(inode: u64) -> Vec<u8> {
+	let mut key = Vec::with_capacity(11);
+	key.extend_from_slice(b"c/");
+	key.extend_from_slice(&inode.to_be_bytes());
+	key.push(b'/');
 	key
 }
 

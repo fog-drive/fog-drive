@@ -48,7 +48,10 @@ async fn s3_crud_survives_reopen() {
 	let drive = Drive::new(meta, volume);
 	drive.init().await.unwrap();
 	drive.create_file("/m0.txt").await.unwrap();
-	drive.write_file("/m0.txt", b"qiniu payload").await.unwrap();
+	drive
+		.write_file_at("/m0.txt", b"qiniu payload", 0, fog_drive_core::CrashPoint::None)
+		.await
+		.unwrap();
 	assert_eq!(drive.read_file("/m0.txt").await.unwrap(), b"qiniu payload");
 	drive.flush().await.unwrap();
 	drop(drive);

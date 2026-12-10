@@ -1,6 +1,6 @@
 # ADR 0002: M0 uses a single-block file path
 
-- Status: accepted for M0
+- Status: accepted for M0; superseded by ADR 0003 (M1)
 - Date: 2026-11-23
 
 ## Context

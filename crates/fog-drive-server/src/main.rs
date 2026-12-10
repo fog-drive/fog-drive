@@ -5,6 +5,7 @@ use config::Config;
 use config::DataConfig;
 use config::MetaConfig;
 use fog_drive_core::Drive;
+use fog_drive_core::DriveOptions;
 use fog_drive_meta::MetaStore;
 use fog_drive_meta::S3Options;
 use fog_drive_storage::LocalVolume;
@@ -62,7 +63,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		})?),
 	};
 
-	let drive = Arc::new(Drive::new(meta, volume));
+	let crypto_key = if config.engine.crypto_key.is_empty() {
+		None
+	} else {
+		Some(
+			hex::decode(config.engine.crypto_key.trim())
+				.map_err(|_| "crypto_key must be 64 hex chars")?
+				.try_into()
+				.map_err(|_| "crypto_key must be exactly 32 bytes")?,
+		)
+	};
+	let drive = Arc::new(Drive::with_options(
+		meta,
+		volume,
+		DriveOptions {
+			crypto_key,
+			zstd_level: config.engine.zstd_level,
+			block_cache_capacity: config.engine.block_cache_capacity,
+		},
+	));
 	drive.init().await?;
 
 	let app = api::router(drive);

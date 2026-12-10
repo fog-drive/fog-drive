@@ -1,6 +1,13 @@
+pub mod codec;
 pub mod local;
 pub mod s3;
 pub mod volume;
+
+pub use codec::Codec;
+pub use codec::compress;
+pub use codec::decompress;
+pub use codec::decrypt;
+pub use codec::encrypt;
 
 pub use local::LocalVolume;
 pub use s3::S3Volume;

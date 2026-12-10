@@ -3,6 +3,7 @@ pub mod path;
 
 pub use drive::CrashPoint;
 pub use drive::Drive;
+pub use drive::DriveOptions;
 pub use drive::Entry;
 
 use fog_drive_meta::MetaError;
@@ -26,4 +27,8 @@ pub enum CoreError {
 	ChecksumMismatch(String),
 	#[error("injected crash before metadata commit")]
 	InjectedCrash,
+	#[error("offset out of bounds: offset {} beyond size {}", offset, size)]
+	OffsetOutOfBounds { offset: u64, size: u64 },
+	#[error("range out of bounds: {} + {} beyond size {}", offset, len, size)]
+	RangeOutOfBounds { offset: u64, len: u64, size: u64 },
 }

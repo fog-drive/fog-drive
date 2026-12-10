@@ -195,11 +195,11 @@ i/{inode_id:u64}                      -> InodeRecord{ kind, mode, uid, gid, size
 d/{parent:u64}/{name}                 -> inode_id:u64
 
 # block pointers (one per chunk, containing an ordered slice list)
-c/{inode:u64}/{chunk:u32}             -> Vec<SliceRef{ slice_id, offset, len, written_at }>
+c/{inode:u64}/{chunk:u32}             -> Vec<SliceRef{ slice_id, block_id, offset, len, block_offset, written_at }>
 s/{slice_id:u128}                     -> Vec<BlockRef{ block_id, len, offset }>
 
 # physical block (refcount + physical location)
-b/{block_id:u128}                     -> BlockMeta{ volume, object_key, size, codec,
+b/{block_id:u128}                     -> BlockMeta{ volume, object_key, size, codec, nonce,
                                                    checksum, refcnt, state }
 
 # extended attributes / symlinks
@@ -600,6 +600,11 @@ Internal working notes — known risks, open questions, naming/trademark discuss
 | **M4 Experience** | Tauri desktop, transfer center, pool panel | Daily upload/download and pool management from the desktop app |
 | **M5 Enhancements** | Version history, sharing, trash, instant upload, quota | Complete cloud-drive feature set |
 | **M6+** | Erasure coding, S3 Gateway, FUSE mount, sync client | As needed |
+
+### Implementation status
+
+- **M0** — done. Workspace, `Volume` abstraction, SlateDB keyspace, single-volume CRUD, crash/restart tests.
+- **M1** — in progress. Done: multi-chunk writes, slice trimming on overlap, zstd compression with raw fallback, optional XChaCha20-Poly1305 encryption, compaction with refcounted block retirement, in-memory block cache, range reads. Pending: async write buffer, three-tier cache (memory → local SSD → object store).
 
 ---
 

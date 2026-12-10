@@ -1,15 +1,17 @@
 use axum::Json;
 use axum::Router;
-use axum::body::Bytes;
 use axum::extract::Path;
+use axum::extract::Query;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use axum::response::Response;
 use axum::routing::get;
 use axum::routing::post;
 use fog_drive_core::CoreError;
 use fog_drive_core::Drive;
 use fog_drive_core::Entry;
+use serde::Deserialize;
 use std::sync::Arc;
 
 pub fn router(drive: Arc<Drive>) -> Router {
@@ -25,16 +27,50 @@ async fn health() -> &'static str {
 	"ok"
 }
 
-async fn read_file(State(drive): State<Arc<Drive>>, Path(path): Path<String>) -> Result<Vec<u8>, ApiError> {
-	Ok(drive.read_file(&path).await?)
+#[derive(Deserialize)]
+struct ReadParams {
+	offset: Option<u64>,
+	/// Read length; absent means "to the end of the file".
+	length: Option<u64>,
+}
+
+async fn read_file(
+	State(drive): State<Arc<Drive>>,
+	Path(path): Path<String>,
+	Query(params): Query<ReadParams>,
+) -> Result<Response, ApiError> {
+	let size = drive.stat(&path).await.map_err(ApiError::from)?.size;
+	let offset = params.offset.unwrap_or(0);
+	let length = params.length.unwrap_or(size.saturating_sub(offset));
+	let data = drive.read_range(&path, offset, length).await.map_err(ApiError::from)?;
+	Ok((
+		axum::http::StatusCode::OK,
+		[(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+		data,
+	)
+		.into_response())
+}
+
+#[derive(Deserialize)]
+struct WriteParams {
+	/// Absolute offset to write at; defaults to 0 (append at end).
+	offset: Option<u64>,
 }
 
 async fn write_file(
 	State(drive): State<Arc<Drive>>,
 	Path(path): Path<String>,
-	body: Bytes,
+	Query(params): Query<WriteParams>,
+	body: axum::body::Bytes,
 ) -> Result<StatusCode, ApiError> {
-	drive.write_file(&path, &body).await?;
+	let offset = match params.offset {
+		Some(offset) => offset,
+		None => drive.stat(&path).await.map_err(ApiError::from)?.size,
+	};
+	drive
+		.write_file_at(&path, &body, offset, fog_drive_core::CrashPoint::None)
+		.await
+		.map_err(ApiError::from)?;
 	Ok(StatusCode::CREATED)
 }
 

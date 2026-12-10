@@ -8,10 +8,13 @@ license.workspace = true
 [dependencies]
 async-trait.workspace = true
 blake3.workspace = true
+chacha20poly1305.workspace = true
 futures = "0.3"
 object_store.workspace = true
+rand = "0.8"
 thiserror.workspace = true
 tokio.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

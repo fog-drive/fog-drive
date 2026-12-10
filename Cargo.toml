@@ -16,7 +16,9 @@ license = "AGPL-3.0-only"
 [workspace.dependencies]
 async-trait = "0.1"
 blake3 = "1"
-object_store = "0.14.2"
+chacha20poly1305 = "0.10"
+hex = "0.4"
+object_store = { version = "0.14.2", features = ["aws"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slatedb = "0.18.1"
@@ -24,3 +26,4 @@ thiserror = "1"
 tokio = { version = "1.47", features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }
 toml = "0.8"
 axum = "0.8"
+zstd = "0.13"

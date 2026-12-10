@@ -20,10 +20,13 @@ pub struct InodeRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SliceRef {
-	pub id: u64,
+	pub id: u128,
 	pub block_id: BlockId,
+	/// Byte offset within the owning chunk (chunk-relative).
 	pub offset: u64,
 	pub len: u64,
+	/// Byte offset of the first byte of this slice inside its block.
+	pub block_offset: u64,
 	pub written_at: u64,
 }
 
@@ -53,6 +56,10 @@ pub struct BlockMeta {
 	pub checksum: BlockId,
 	pub refcnt: u64,
 	pub state: BlockState,
+	/// Transform pipeline applied to this block: raw | zstd | zstd_enc.
+	pub codec: String,
+	/// XChaCha20-Poly1305 nonce (48 hex chars) when codec is zstd_enc.
+	pub nonce: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

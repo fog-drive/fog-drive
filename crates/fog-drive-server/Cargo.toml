@@ -10,6 +10,7 @@ fog-drive-core = { path = "../fog-drive-core" }
 fog-drive-meta = { path = "../fog-drive-meta" }
 fog-drive-storage = { path = "../fog-drive-storage" }
 axum.workspace = true
+hex.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

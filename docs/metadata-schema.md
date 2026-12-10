@@ -14,7 +14,7 @@ This document is the implementation-level source of truth for the SlateDB keyspa
 |---|---|---|
 | `i/{inode_id:u64}` | `InodeRecord` | inode metadata (kind, parent, size, timestamps) |
 | `d/{parent:u64}/{name}` | `u64` BE bytes | directory entry; the only authoritative name index |
-| `c/{inode:u64}/{chunk:u32}` | `ChunkMap` | ordered slice list for one chunk |
+| `c/{inode:u64}/{chunk:u32}` | `ChunkMap` | ordered slice list for one 64 MiB chunk; `chunk` is a u32 index, offsets inside are chunk-relative |
 | `s/{slice_id:u128}` | `Vec<BlockRef>` | physical blocks belonging to a slice |
 | `b/{block_id:32bytes}` | `BlockMeta` | object location, checksum, refcount, state |
 | `x/{inode:u64}/{name}` | bytes | extended attributes (reserved) |
@@ -39,9 +39,13 @@ Root directory is inode `1`. It is created by `MetaStore::ensure_initialized` to
 3. Deletion decrements `b/` refcount. When it reaches zero, the block enters `gcq/` with `not_before = now + 24h` and is not physically deleted before that time.
 4. `d/{parent}/{name}` is the sole source of truth for name resolution; inode records copy `parent` only for fast traversal.
 5. Only one writer holds the epoch. Startup must reject an epoch lower than `gen/epoch`.
+6. A slice's `offset`/`len` are chunk-relative; `block_offset` is the offset of the slice's first byte inside its block (nonzero after compaction or when a slice covers only part of a block).
+7. Reads take the newest slice (highest `slice_id`) covering each offset; never-written regions inside the file size read back as zeros.
+8. New blocks are content-addressed by the BLAKE3 digest of the plaintext, so identical segments deduplicate across files; `BlockMeta.refcnt` counts live slices.
 
-## M0 simplifications
+## M0 simplifications (superseded by M1)
 
-- One chunk per file, one slice per chunk, one block per slice; no compaction or cache.
-- Compression and encryption are not applied yet. The codec pipeline is M1; the checksum (`BLAKE3`) is already verified on read so the integrity contract is testable at M0.
+- M0 stored each file as one block; M1 implements the full Chunk (64 MiB) → Slice → Block path, including multi-chunk writes, slice trimming, compaction, and an in-memory block cache.
+- Compression (`zstd`, level 3) and encryption (XChaCha20-Poly1305, optional) are implemented in M1; the codec and per-block nonce are recorded in `BlockMeta`, and the checksum (`BLAKE3` of the plaintext) is verified after decode.
+- A write that extends past EOF zero-fills the gap; reads of never-written regions return zeros instead of an error.
 - No multi-tenant keyspace: single-user scope is an explicit M0 assumption awaiting confirmation.
