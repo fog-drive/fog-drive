@@ -14,9 +14,10 @@ This document is the implementation-level source of truth for the SlateDB keyspa
 |---|---|---|
 | `i/{inode_id:u64}` | `InodeRecord` | inode metadata (kind, parent, size, timestamps) |
 | `d/{parent:u64}/{name}` | `u64` BE bytes | directory entry; the only authoritative name index |
-| `c/{inode:u64}/{chunk:u32}` | `ChunkMap` | ordered slice list for one 64 MiB chunk; `chunk` is a u32 index, offsets inside are chunk-relative |
+| `c/{inode:u64}{chunk:u32}` | `ChunkMap` | ordered slice list for one 64 MiB chunk; `chunk` is a u32 index, offsets inside are chunk-relative |
 | `s/{slice_id:u128}` | `Vec<BlockRef>` | physical blocks belonging to a slice |
-| `b/{block_id:32bytes}` | `BlockMeta` | object location, checksum, refcount, state |
+| `b/{block_id:32bytes}` | `BlockMeta` (`replicas[]`, checksum, refcount, state) | physical replica locations, checksum, refcount, state |
+| `vol/{name}` | `VolumeRecord` | volume registry: draining flag and attach time (M2) |
 | `x/{inode:u64}/{name}` | bytes | extended attributes (reserved) |
 | `l/{inode:u64}` | string | symlink target (reserved) |
 | `v/{inode:u64}/{version:u32}` | `VersionSnapshot` | version history (M5) |
@@ -29,6 +30,7 @@ This document is the implementation-level source of truth for the SlateDB keyspa
 | `gen/next_seq` | `u64` BE bytes | GC sequence allocator |
 | `gcq/{seq:u64}` | `GcTask` | delayed deletion queue |
 | `journal/{txn_id}` | bytes | compensation journal (M1+) |
+| `upload/{id}` | `UploadCheckpoint` | internal checkpoint for a sequential staging upload; not yet connected to `fd` |
 
 Root directory is inode `1`. It is created by `MetaStore::ensure_initialized` together with `gen/next_inode = 2`, `gen/next_slice = 1`, `gen/next_seq = 1`, and `gen/epoch = 1`.
 
@@ -41,7 +43,15 @@ Root directory is inode `1`. It is created by `MetaStore::ensure_initialized` to
 5. Only one writer holds the epoch. Startup must reject an epoch lower than `gen/epoch`.
 6. A slice's `offset`/`len` are chunk-relative; `block_offset` is the offset of the slice's first byte inside its block (nonzero after compaction or when a slice covers only part of a block).
 7. Reads take the newest slice (highest `slice_id`) covering each offset; never-written regions inside the file size read back as zeros.
-8. New blocks are content-addressed by the BLAKE3 digest of the plaintext, so identical segments deduplicate across files; `BlockMeta.refcnt` counts live slices.
+8. New blocks are content-addressed by the BLAKE3 digest of the plaintext, so identical segments deduplicate across files; `BlockMeta.refcnt` counts slice identities, not fragments created by trimming. Before retiring blocks, reference counts are reconciled against all chunk records. GC rechecks chunk references and the latest grace period before deleting.
+9. **Replicas are byte-identical.** `BlockMeta.replicas[]` lists one entry per physical copy (`volume`, `object_key`, `stale`). Moving or repairing a block copies the raw object; it never re-encodes, because encryption uses a per-block random nonce and the ciphertext is not reproducible.
+10. **Placement only touches `b/`.** Adding a volume, draining it, rebalancing, or scrubbing rewrites `BlockMeta.replicas` and nothing else. `c/` and `s/` never record which volume holds a block.
+11. **`vol/{name}` records are a registry, not a location index.** A missing record is repaired on startup; a record without an attached volume is reported by `fsck` rather than deleted.
+12. **Data is copied before the pointer moves.** Rebalance puts the object on the target volume, commits `b/`, then deletes the source object; a crash in between leaves an orphan that `gc --orphans` removes.
+
+Reference reconciliation scans all chunk records and conservatively counts even chunks whose inode is missing; old orphaned metadata is not automatically deleted. Mutation locking only covers engine instances sharing one `MetaStore` handle, not separate processes. Stop all other writers and maintenance commands before running GC, especially `gc --orphans`; cross-process GC fencing is not implemented.
+
+The upload checkpoint and corresponding staging-file segment are committed in one metadata batch and flushed before returning. This is only an internal building block: local caching, source verification, staging-file publication, checkpoint cleanup, cross-process locking, and `fd upload resume` are not implemented.
 
 ## M0 simplifications (superseded by M1)
 

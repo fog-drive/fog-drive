@@ -9,11 +9,14 @@ license.workspace = true
 chacha20poly1305.workspace = true
 fog-drive-meta = { path = "../fog-drive-meta" }
 fog-drive-storage = { path = "../fog-drive-storage" }
+futures = "0.3"
 hex.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 tempfile = "3"

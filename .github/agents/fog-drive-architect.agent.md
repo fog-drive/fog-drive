@@ -19,7 +19,7 @@ tools: [read, search, edit, execute, todo]
 
 - 目标 crate 布局：`fog-drive-core`（VFS/chunk-slice-block）、`fog-drive-meta`（SlateDB 封装 + 键空间 + 事务）、`fog-drive-storage`（object_store 适配、Volume/Pool、放置）、`fog-drive-codec`（压缩/加密/校验）、`fog-drive-cache`（内存 + 本地磁盘）、`fog-drive-tasks`（compaction/rebalance/scrub/gc）、`fog-drive-server`（HTTP/WebDAV/事件流）、`fog-drive-cli`、`fog-drive-sync`；应用在 `apps/desktop`、`apps/web`。
 - 常用依赖：`tokio`、`object_store`、`slatedb`、`zstd`、`chacha20poly1305`、`blake3`、`serde`、`axum`、`tonic`。
-- 里程碑 M0 基础 → M1 引擎 → M2 服务 → M3 多卷 → M4 桌面 → M5 网盘特性 → M6+ 纠删码/S3 网关/FUSE。
+- 里程碑 M0 基础 → M1 引擎 → M2 多卷 → M3 服务 → M4 桌面 → M5 网盘特性 → M6+ 纠删码/S3 网关/FUSE。
 
 ## Rust 版本策略
 

@@ -57,13 +57,21 @@ pub fn block_key(block_id: &[u8; 32]) -> Vec<u8> {
 	key
 }
 
-/// Prefix of every chunk record of one inode: `c/{inode:u64}/`.
+/// Prefix of every chunk record of one inode: `c/{inode:u64}`.
 pub fn chunk_prefix(inode: u64) -> Vec<u8> {
-	let mut key = Vec::with_capacity(11);
+	let mut key = Vec::with_capacity(10);
 	key.extend_from_slice(b"c/");
 	key.extend_from_slice(&inode.to_be_bytes());
-	key.push(b'/');
 	key
+}
+
+/// Inode component of a `c/{inode:u64}{chunk:u32}` key.
+pub fn chunk_inode(key: &[u8]) -> Option<u64> {
+	if key.len() < 10 || &key[..2] != b"c/" {
+		return None;
+	}
+	let raw: [u8; 8] = key[2..10].try_into().ok()?;
+	Some(u64::from_be_bytes(raw))
 }
 
 pub fn gcq_key(seq: u64) -> Vec<u8> {
@@ -72,6 +80,24 @@ pub fn gcq_key(seq: u64) -> Vec<u8> {
 	key.extend_from_slice(&seq.to_be_bytes());
 	key
 }
+
+/// Durable checkpoint for one resumable upload.
+pub fn upload_key(id: &str) -> Vec<u8> {
+	let mut key = Vec::with_capacity(7 + id.len());
+	key.extend_from_slice(b"upload/");
+	key.extend_from_slice(id.as_bytes());
+	key
+}
+
+/// Registry entry for one data volume: `vol/{name}`.
+pub fn volume_key(name: &str) -> Vec<u8> {
+	let mut key = Vec::with_capacity(4 + name.len());
+	key.extend_from_slice(b"vol/");
+	key.extend_from_slice(name.as_bytes());
+	key
+}
+
+pub const VOLUME_PREFIX: &[u8] = b"vol/";
 
 #[cfg(test)]
 mod tests {
@@ -90,5 +116,15 @@ mod tests {
 		let key = dentry_key(7, "hello.txt");
 		assert_eq!(dentry_name(&key), Some("hello.txt"));
 		assert_eq!(&key[..11], dentry_prefix(7).as_slice());
+	}
+
+	#[test]
+	fn chunk_prefix_matches_only_the_requested_inode() {
+		for inode in [1, 47, 256] {
+			for chunk in [0, 47, u32::MAX] {
+				assert!(chunk_key(inode, chunk).starts_with(&chunk_prefix(inode)));
+				assert!(!chunk_key(inode + 1, chunk).starts_with(&chunk_prefix(inode)));
+			}
+		}
 	}
 }

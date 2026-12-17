@@ -71,13 +71,14 @@ pub enum MetaError {
 /// The only entry point to SlateDB in the whole workspace.
 pub struct MetaStore {
 	db: Arc<Db>,
+	mutations: tokio::sync::Mutex<()>,
 }
 
 impl MetaStore {
 	pub async fn open_local(root: &Path, prefix: &str) -> Result<Self, MetaError> {
 		let store = Arc::new(LocalFileSystem::new_with_prefix(root)?);
 		let db = DbBuilder::new(prefix.to_string(), store).build().await?;
-		Ok(Self { db: Arc::new(db) })
+		Ok(Self { db: Arc::new(db), mutations: tokio::sync::Mutex::new(()) })
 	}
 
 	pub async fn open_s3(options: &S3Options) -> Result<Self, MetaError> {
@@ -93,7 +94,12 @@ impl MetaStore {
 				.build()?,
 		);
 		let db = DbBuilder::new(options.prefix.clone(), store).build().await?;
-		Ok(Self { db: Arc::new(db) })
+		Ok(Self { db: Arc::new(db), mutations: tokio::sync::Mutex::new(()) })
+	}
+
+	/// Serialize multi-step engine mutations sharing this metadata handle.
+	pub async fn lock_mutations(&self) -> tokio::sync::MutexGuard<'_, ()> {
+		self.mutations.lock().await
 	}
 
 	pub fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, MetaError> {
@@ -157,7 +163,7 @@ impl MetaStore {
 		}
 	}
 
-	/// Atomically reserves the next value of a monotonic counter.
+	/// Reserve the next value while the caller serializes multi-step mutations.
 	pub async fn next_counter(&self, key: &[u8], floor: u64) -> Result<u64, MetaError> {
 		let current = self.get_u64(key).await?.unwrap_or(floor);
 		let next = current

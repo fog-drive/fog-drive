@@ -10,6 +10,10 @@ pub enum StorageError {
 	InvalidKey(String),
 	#[error("codec: {0}")]
 	Codec(String),
+	#[error("pool: {0}")]
+	Pool(String),
+	#[error("volume not found: {0}")]
+	VolumeNotFound(String),
 }
 
 /// One bucket/prefix (or local directory) that can hold data blocks.
@@ -25,6 +29,12 @@ pub trait Volume: Send + Sync + std::fmt::Debug {
 
 	/// Used by the reconciler to find orphan objects.
 	async fn list(&self) -> Result<Vec<String>, StorageError>;
+
+	/// Bytes currently stored, when the backend can report it cheaply.
+	/// `None` means "unknown" and placement falls back to rotation.
+	async fn usage(&self) -> Result<Option<u64>, StorageError> {
+		Ok(None)
+	}
 }
 
 pub fn hex(bytes: &[u8]) -> String {

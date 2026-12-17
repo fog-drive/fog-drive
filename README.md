@@ -425,7 +425,8 @@ These are the semantics a "cloud drive" has beyond a "filesystem". All of them b
 
 | Interface | Purpose | Phase |
 |---|---|---|
-| **HTTP REST + JSON** | Primary interface for desktop / web | v1 |
+| **CLI (`fog-drive`)** | Primary interface in this phase: format/get/apply/delete/create/sync/gc/fsck/status, plus multi-volume `volumes` / `volume` / `rebalance` / `scrub` (kubectl-style verb+resource), talks to the engine directly | v1 (done) |
+| **HTTP REST + JSON** | Service interface for desktop / web | v1 (M3, deferred) |
 | **WS / SSE event stream** | Transfer progress, task status, change notifications | v1 |
 | **WebDAV** | Mount directly from Finder / Explorer / third-party apps | v1 |
 | **gRPC** | Service-to-service, future sync client | v2 |
@@ -474,6 +475,11 @@ Typical dependencies: `tokio`, `object_store`, `slatedb`, `zstd`, `chacha20poly1
 ---
 
 ## Configuration Example
+
+This is a future architecture example, not the current `fd.sm` format. In
+particular, the 200 GiB disk cache below is not implemented; the planned
+resumable upload cache has a separate default limit of 1 GiB. See
+[metadata configuration](docs/metadata.md) for the current format.
 
 ```toml
 [server]
@@ -595,8 +601,8 @@ Internal working notes — known risks, open questions, naming/trademark discuss
 |---|---|---|
 | **M0 Foundation** | Workspace skeleton, `Volume` abstraction, SlateDB keyspace, single-volume CRUD | Put/get/delete files against MinIO; metadata intact after restart |
 | **M1 Engine** | chunk/slice/block, write buffer, compaction, three-tier cache | Correct random read/write on large files; crash recovery leaves no dangling pointers |
-| **M2 Service** | HTTP API, WebDAV, auth, event stream, CLI | Operate the drive with curl / Finder |
-| **M3 Multi-volume** | Multiple volumes, replicated placement, online expansion, rebalancing, scrub | New volumes auto-shard; decommissioned volumes migrate with zero data loss |
+| **M2 Multi-volume** | Multiple volumes, replicated placement, online expansion, rebalancing, scrub | New volumes auto-shard; decommissioned volumes migrate with zero data loss |
+| **M3 Service** | HTTP API, WebDAV, auth, event stream | Operate the drive with curl / Finder |
 | **M4 Experience** | Tauri desktop, transfer center, pool panel | Daily upload/download and pool management from the desktop app |
 | **M5 Enhancements** | Version history, sharing, trash, instant upload, quota | Complete cloud-drive feature set |
 | **M6+** | Erasure coding, S3 Gateway, FUSE mount, sync client | As needed |
@@ -605,6 +611,10 @@ Internal working notes — known risks, open questions, naming/trademark discuss
 
 - **M0** — done. Workspace, `Volume` abstraction, SlateDB keyspace, single-volume CRUD, crash/restart tests.
 - **M1** — in progress. Done: multi-chunk writes, slice trimming on overlap, zstd compression with raw fallback, optional XChaCha20-Poly1305 encryption, compaction with refcounted block retirement, in-memory block cache, range reads. Pending: async write buffer, three-tier cache (memory → local SSD → object store).
+- Uploads split writes into at most 4 MiB blocks, upload distinct blocks concurrently (2–8 tasks based on available CPUs), and retry failed or 60-second-timed-out writes on other eligible volumes. The CLI still reads the full source into memory; a persistent local upload cache and resume are not implemented yet. The planned default local upload cache limit is 1 GiB.
+- **M2** — core done. Multi-volume pool with usage-aware placement, configurable replica count, `replicas[]` in `BlockMeta`, drain/rebalance with copy-then-commit ordering, replica-aware reads, `scrub` repair, and orphan reconciliation. CLI: `volumes`, `volume add|drain|undrain|remove`, `rebalance`, `scrub`, `gc --orphans`. Not yet validated against MinIO.
+- **CLI** — done. `fog-drive-cli` (kubectl-style: format/get/apply/delete/create/sync/gc/fsck/status/volumes/volume/rebalance/scrub) talks to the engine directly; the HTTP server crate was removed for this phase and comes back in M3 with auth. Download a file with `fd get file /path --to local-path`.
+- `fd get file /path` describes a file; `--to local-path` downloads it. Upload a file or directory with `fd apply -f local-path --dest /path`. Stop all other writers and maintenance commands before `fd gc` or `fd gc --orphans`; cross-process GC fencing is not implemented.
 
 ---
 
@@ -627,8 +637,21 @@ cargo test --workspace
 docker run -d -p 9000:9000 -e MINIO_ROOT_USER=minioadmin \
   -e MINIO_ROOT_PASSWORD=minioadmin minio/minio server /data
 
-# Start the server
-cargo run -p fog-drive-server -- -c ./fog-drive.toml
+# CLI (super-metadata fd.sm; talks to the engine directly, no HTTP in this phase)
+cargo run -p fog-drive-cli -- create metadata --super-meta ./fd.sm --kind file --path ./meta
+cargo run -p fog-drive-cli -- --super-meta ./fd.sm volume add file:local,./data
+cargo run -p fog-drive-cli -- --super-meta ./fd.sm get files /
+cargo run -p fog-drive-cli -- --super-meta ./fd.sm apply -f ./hello.txt --dest /docs/hello.txt
+cargo run -p fog-drive-cli -- --super-meta ./fd.sm get file /docs/hello.txt
+
+# s3 metadata backend with named flags instead of a comma-separated spec:
+cargo run -p fog-drive-cli -- format \
+  --meta-kind s3 --meta-endpoint s3.example.com --meta-bucket my-bucket \
+  --meta-prefix fd --meta-region us-east-1 --meta-key AKIA... --meta-secret ...
+
+# Encryption passphrase: prompted interactively (masked input), or for scripts:
+# $env:FOG_DRIVE_CRYPTO_KEY = "my-secret-passphrase"   # PowerShell
+# export FOG_DRIVE_CRYPTO_KEY="my-secret-passphrase"    # bash
 ```
 
 ---

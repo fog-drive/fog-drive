@@ -5,6 +5,8 @@ pub use drive::CrashPoint;
 pub use drive::Drive;
 pub use drive::DriveOptions;
 pub use drive::Entry;
+pub use drive::RebalanceReport;
+pub use drive::ScrubReport;
 
 use fog_drive_meta::MetaError;
 use fog_drive_storage::StorageError;

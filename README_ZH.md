@@ -475,6 +475,10 @@ fog-drive/
 
 ## 配置示例
 
+以下是未来架构示例，并非当前 `fd.sm` 格式。其中 200 GiB 磁盘缓存尚未实现；
+计划中的断点续传上传缓存是另一项功能，默认上限为 1 GiB。当前配置格式见
+[元数据配置](docs/metadata.zh-CN.md)。
+
 ```toml
 [server]
 listen = "0.0.0.0:8420"
@@ -595,11 +599,16 @@ weight = 10
 |---|---|---|
 | **M0 地基** | workspace 骨架、`Volume` 抽象、SlateDB keyspace、单卷 CRUD | 能对 MinIO 存/取/删文件，重启后元数据完好 |
 | **M1 引擎** | chunk/slice/block、写缓冲、compaction、三级缓存 | 大文件随机写读写正确，崩溃恢复无悬空指针 |
-| **M2 服务** | HTTP API、WebDAV、鉴权、事件流、CLI | 能用 curl / Finder 操作网盘 |
-| **M3 多卷** | 多 Volume、replicated 放置、在线扩容、再平衡、scrub | 新增卷后自动分流，下线卷数据零丢失迁出 |
+| **M2 多卷** | 多 Volume、replicated 放置、在线扩容、再平衡、scrub | 新增卷后自动分流，下线卷数据零丢失迁出 |
+| **M3 服务** | HTTP API、WebDAV、鉴权、事件流、CLI | 能用 curl / Finder 操作网盘 |
 | **M4 体验** | Tauri 桌面端、传输中心、存储池面板 | 桌面端完成日常上传下载与池管理 |
 | **M5 增强** | 版本历史、分享、回收站、秒传、配额 | 网盘功能完整 |
 | **M6+** | 纠删码、S3 Gateway、FUSE 挂载、同步客户端 | 按需 |
+
+持久本地上传缓存和断点续传尚未实现；计划的本地上传缓存默认上限为 1 GiB。
+使用 `fd get file /网盘路径` 查看文件信息，添加 `--to 本地路径` 下载；
+使用 `fd apply -f 本地路径 --dest /网盘路径` 上传文件或目录。
+运行 `fd gc` 或 `fd gc --orphans` 前必须停止其他写入及维护命令；目前没有跨进程 GC 保护。
 
 ---
 

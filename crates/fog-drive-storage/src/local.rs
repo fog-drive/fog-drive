@@ -91,6 +91,29 @@ impl Volume for LocalVolume {
 			Err(error) => Err(error),
 		}
 	}
+
+	/// Sum the size of every object under the root. Local disks answer this
+	/// without a network round trip, so placement can favour emptier volumes.
+	async fn usage(&self) -> Result<Option<u64>, StorageError> {
+		let mut used = 0u64;
+		let mut stack = vec![self.root.clone()];
+		while let Some(dir) = stack.pop() {
+			let mut entries = match fs::read_dir(&dir).await {
+				Ok(entries) => entries,
+				Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+				Err(error) => return Err(error.into()),
+			};
+			while let Some(entry) = entries.next_entry().await? {
+				let metadata = entry.metadata().await?;
+				if metadata.is_dir() {
+					stack.push(entry.path());
+				} else {
+					used += metadata.len();
+				}
+			}
+		}
+		Ok(Some(used))
+	}
 }
 
 #[cfg(test)]

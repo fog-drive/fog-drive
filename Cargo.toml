@@ -3,7 +3,7 @@ members = [
 	"crates/fog-drive-meta",
 	"crates/fog-drive-storage",
 	"crates/fog-drive-core",
-	"crates/fog-drive-server",
+	"crates/fog-drive-cli",
 ]
 resolver = "2"
 
@@ -24,6 +24,4 @@ serde_json = "1"
 slatedb = "0.18.1"
 thiserror = "1"
 tokio = { version = "1.47", features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }
-toml = "0.8"
-axum = "0.8"
 zstd = "0.13"

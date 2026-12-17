@@ -1,5 +1,6 @@
 pub mod codec;
 pub mod local;
+pub mod pool;
 pub mod s3;
 pub mod volume;
 
@@ -10,6 +11,9 @@ pub use codec::decrypt;
 pub use codec::encrypt;
 
 pub use local::LocalVolume;
+pub use pool::PoolOptions;
+pub use pool::StoragePool;
+pub use pool::VolumeStatus;
 pub use s3::S3Volume;
 pub use s3::S3VolumeOptions;
 pub use volume::StorageError;

@@ -12,6 +12,7 @@ chacha20poly1305.workspace = true
 futures = "0.3"
 object_store.workspace = true
 rand = "0.8"
+serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 zstd.workspace = true
