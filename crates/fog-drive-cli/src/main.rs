@@ -534,11 +534,11 @@ async fn run() -> Result<()> {
 		}
 		_ => {
 			let sm = read_super_meta(&cli.super_meta)?;
+			if let Command::Volume { action: VolumeAction::Add { spec } } = &cli.command {
+				add_volume(&cli.super_meta, &sm, spec).await?;
+				return Ok(());
+			}
 			if sm.volumes.is_empty() {
-				if let Command::Volume { action: VolumeAction::Add { spec } } = &cli.command {
-					add_volume(&cli.super_meta, &sm, spec).await?;
-					return Ok(());
-				}
 				return Err(anyhow!("no data volumes configured; add one with `fd volume add <spec>`"));
 			}
 			let (drive, meta, pool) = open_store(&sm).await?;
@@ -955,7 +955,7 @@ async fn open_store(sm: &SuperMeta) -> Result<(Arc<Drive>, Arc<MetaStore>, Arc<S
 	}
 	let pool = Arc::new(StoragePool::new(
 		PoolOptions {
-			replicas: sm.engine.replicas.max(1),
+			replicas: sm.engine.replicas,
 		},
 		volumes,
 	)?);
@@ -1098,11 +1098,14 @@ async fn volume_action(
 		VolumeAction::Remove { name } => {
 			if !drive.volume_is_empty(name).await? {
 				return Err(anyhow!(
-					"volume {name} still holds live blocks; drain and rebalance it first"
+					"volume {name} still holds block references; drain and rebalance it, then wait for pending GC"
 				));
 			}
 			if sm.volumes.len() <= 1 {
 				return Err(anyhow!("refusing to remove the last remaining volume"));
+			}
+			if sm.volumes.len() - 1 < sm.engine.replicas {
+				return Err(anyhow!("remaining volumes would be fewer than the configured replica count"));
 			}
 			let mut updated = sm.clone();
 			updated.volumes.retain(|volume| volume.name() != *name);
@@ -1142,7 +1145,7 @@ async fn rebalance(drive: &Arc<Drive>, volume: &str) -> Result<()> {
 		anyhow::bail!("{} block(s) could not be migrated; is another volume attached?", report.failed);
 	}
 	if !drive.volume_is_empty(volume).await? {
-		anyhow::bail!("volume {volume} still holds live blocks after rebalance");
+		anyhow::bail!("volume {volume} still holds block references after rebalance; pending GC must complete before removal");
 	}
 	Ok(())
 }

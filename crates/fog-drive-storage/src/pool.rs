@@ -48,6 +48,12 @@ impl StoragePool {
 		if options.replicas == 0 {
 			return Err(StorageError::Pool("replica count must be at least 1".to_string()));
 		}
+		if options.replicas > volumes.len() {
+			return Err(StorageError::Pool(format!(
+				"replica count {} exceeds {} configured volume(s)",
+				options.replicas, volumes.len()
+			)));
+		}
 		for (index, volume) in volumes.iter().enumerate() {
 			if volumes[..index].iter().any(|other| other.name() == volume.name()) {
 				return Err(StorageError::Pool(format!(
@@ -57,7 +63,7 @@ impl StoragePool {
 			}
 		}
 		Ok(Self {
-			replicas: options.replicas.min(volumes.len()),
+			replicas: options.replicas,
 			volumes,
 			cursor: AtomicU64::new(0),
 		})
@@ -178,5 +184,12 @@ mod tests {
 	#[tokio::test]
 	async fn empty_pool_is_rejected() {
 		assert!(StoragePool::new(PoolOptions::default(), Vec::new()).is_err());
+	}
+
+	#[test]
+	fn excessive_replica_count_is_rejected() {
+		let dir = tempfile::tempdir().unwrap();
+		let volume: Arc<dyn Volume> = Arc::new(LocalVolume::new("a", dir.path()));
+		assert!(StoragePool::new(PoolOptions { replicas: 2 }, vec![volume]).is_err());
 	}
 }

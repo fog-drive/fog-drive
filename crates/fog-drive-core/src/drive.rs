@@ -271,11 +271,11 @@ impl Drive {
 	}
 
 	/// Drop a volume's registry entry after it has been detached from the
-	/// super-metadata. Refuses while any live block still points at it.
+	/// super-metadata. Refuses while any block still points at it.
 	pub async fn forget_volume(&self, volume: &str) -> Result<(), CoreError> {
 		if !self.volume_is_empty(volume).await? {
 			return Err(CoreError::InvalidPath(format!(
-				"volume {volume} still holds live blocks"
+				"volume {volume} still holds block references"
 			)));
 		}
 		let mut batch = MutationBatch::new();
@@ -792,13 +792,11 @@ impl Drive {
 		self.pool.require(from)?;
 		let mut report = RebalanceReport::default();
 		for (key, value) in self.meta.scan_prefix(b"b/").await? {
-			let mut block: BlockMeta = match serde_json::from_slice(&value) {
-				Ok(block) => block,
-				Err(_) => {
-					report.skipped += 1;
-					continue;
-				}
-			};
+			let mut block: BlockMeta = serde_json::from_slice(&value)
+				.map_err(|error| fog_drive_meta::MetaError::Corrupt(format!("invalid block: {error}")))?;
+			if key != keys::block_key(&block.checksum) {
+				return Err(fog_drive_meta::MetaError::Corrupt("block key and checksum differ".to_string()).into());
+			}
 			let Some(source) = block.replica_on(from) else {
 				continue;
 			};
@@ -812,9 +810,24 @@ impl Drive {
 				.iter()
 				.map(|replica| replica.volume.clone())
 				.collect();
-			let targets = match self.choose_targets(&exclude).await {
-				Ok(targets) if !targets.is_empty() => targets,
-				_ => {
+			let has_candidate = {
+				let draining = self.draining.lock().expect("draining poisoned");
+				self.pool.volumes().iter().any(|volume| {
+					!exclude.iter().any(|name| name == volume.name())
+						&& !draining.contains(volume.name())
+				})
+			};
+			let target = if has_candidate {
+				let targets = self.choose_targets(&exclude).await?;
+				Some(targets.into_iter().next().ok_or_else(|| {
+					CoreError::Storage(fog_drive_storage::StorageError::Pool("placement returned no target".to_string()))
+				})?)
+			} else {
+				None
+			};
+			let target = match target {
+				Some(target) => target,
+				None => {
 					// No free volume, but the block may already have a live
 					// copy elsewhere: dropping the doomed replica loses nothing.
 					let survivors = block
@@ -822,31 +835,61 @@ impl Drive {
 						.into_iter()
 						.filter(|replica| replica.volume != from)
 						.collect::<Vec<_>>();
-					if survivors.is_empty() {
+					let mut verified = false;
+					for replica in &survivors {
+						if !replica.stale && self.read_replica_raw(&block, replica).await.is_ok() {
+							verified = true;
+							break;
+						}
+					}
+					if !verified {
+						eprintln!("rebalance: block on {from} has no verified surviving replica");
 						report.failed += 1;
 						continue;
 					}
 					block.replicas = survivors;
 					block.sync_primary();
 					self.meta.put_json(key, &block).await?;
-					let _ = self.pool.require(from)?.delete(&source.object_key).await;
+					self.meta.flush().await?;
+					if let Err(error) = self.pool.require(from)?.delete(&source.object_key).await {
+						eprintln!("rebalance: old object on {from} could not be deleted: {error}");
+					}
 					report.dropped += 1;
 					continue;
 				}
 			};
-			let target = &targets[0];
-			let target_key = block_object_key(target, &block.checksum);
-			let raw = match self.pool.require(from)?.get(&source.object_key).await? {
-				Some(raw) => raw,
-				None => {
+			let target_key = block_object_key(&target, &block.checksum);
+			let mut raw = None;
+			for replica in block.normalised_replicas().iter().filter(|replica| !replica.stale) {
+				if let Ok((_, bytes)) = self.read_replica_raw(&block, replica).await {
+					raw = Some(bytes);
+					break;
+				}
+			}
+			let Some(raw) = raw else {
+				eprintln!("rebalance: block on {from} has no verified readable replica");
+				report.failed += 1;
+				continue;
+			};
+			// Replicas are byte-identical copies, so move the raw object.
+			if let Err(error) = self.pool.require(&target)?.put(&target_key, &raw).await {
+				eprintln!("rebalance: upload to {target} failed: {error}");
+				report.failed += 1;
+				continue;
+			}
+			let new_replica = BlockReplica { volume: target.clone(), object_key: target_key.clone(), stale: false };
+			match self.read_replica_raw(&block, &new_replica).await {
+				Ok((_, uploaded)) if uploaded == raw => {}
+				Ok(_) => {
+					eprintln!("rebalance: object on {target} differs from the source");
 					report.failed += 1;
 					continue;
 				}
-			};
-			// Replicas are byte-identical copies, so move the raw object.
-			if let Err(_error) = self.pool.require(target)?.put(&target_key, &raw).await {
-				report.failed += 1;
-				continue;
+				Err(error) => {
+					eprintln!("rebalance: verification on {target} failed: {error}");
+					report.failed += 1;
+					continue;
+				}
 			}
 			let mut replicas = block.normalised_replicas();
 			for replica in &mut replicas {
@@ -860,22 +903,25 @@ impl Drive {
 			block.sync_primary();
 			// Commit the new location before deleting the old object.
 			self.meta.put_json(key, &block).await?;
-			if let Err(_error) = self.pool.require(from)?.delete(&source.object_key).await {
-				// The object is unreachable from `b/` now; a reconciler sweep
-				// removes it later.
+			self.meta.flush().await?;
+			if let Err(error) = self.pool.require(from)?.delete(&source.object_key).await {
+				eprintln!("rebalance: old object on {from} could not be deleted: {error}");
 			}
 			report.moved += 1;
 		}
 		Ok(report)
 	}
 
-	/// True when no live block still points at `volume`.
+	/// True when no block, including one pending GC, points at `volume`.
 	pub async fn volume_is_empty(&self, volume: &str) -> Result<bool, CoreError> {
-		for (_, value) in self.meta.scan_prefix(b"b/").await? {
-			let Ok(block) = serde_json::from_slice::<BlockMeta>(&value) else {
-				continue;
-			};
-			if block.state == BlockState::Live && block.has_volume(volume) {
+		self.pool.require(volume)?;
+		for (key, value) in self.meta.scan_prefix(b"b/").await? {
+			let block: BlockMeta = serde_json::from_slice(&value)
+				.map_err(|error| fog_drive_meta::MetaError::Corrupt(format!("invalid block: {error}")))?;
+			if key != keys::block_key(&block.checksum) {
+				return Err(fog_drive_meta::MetaError::Corrupt("block key and checksum differ".to_string()).into());
+			}
+			if block.has_volume(volume) {
 				return Ok(false);
 			}
 		}
@@ -1445,6 +1491,49 @@ mod tests {
 		inner: LocalVolume,
 		active: std::sync::atomic::AtomicUsize,
 		max_active: std::sync::atomic::AtomicUsize,
+	}
+
+	#[derive(Debug)]
+	struct CorruptingVolume(LocalVolume);
+
+	#[derive(Debug)]
+	struct UsageFailingVolume(LocalVolume);
+
+	#[async_trait::async_trait]
+	impl Volume for UsageFailingVolume {
+		fn name(&self) -> &str { self.0.name() }
+		async fn put(&self, key: &str, data: &[u8]) -> Result<(), fog_drive_storage::StorageError> {
+			self.0.put(key, data).await
+		}
+		async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, fog_drive_storage::StorageError> {
+			self.0.get(key).await
+		}
+		async fn delete(&self, key: &str) -> Result<(), fog_drive_storage::StorageError> {
+			self.0.delete(key).await
+		}
+		async fn list(&self) -> Result<Vec<String>, fog_drive_storage::StorageError> {
+			self.0.list().await
+		}
+		async fn usage(&self) -> Result<Option<u64>, fog_drive_storage::StorageError> {
+			Err(std::io::Error::other("injected usage failure").into())
+		}
+	}
+
+	#[async_trait::async_trait]
+	impl Volume for CorruptingVolume {
+		fn name(&self) -> &str { self.0.name() }
+		async fn put(&self, key: &str, _: &[u8]) -> Result<(), fog_drive_storage::StorageError> {
+			self.0.put(key, b"corrupted").await
+		}
+		async fn get(&self, key: &str) -> Result<Option<Vec<u8>>, fog_drive_storage::StorageError> {
+			self.0.get(key).await
+		}
+		async fn delete(&self, key: &str) -> Result<(), fog_drive_storage::StorageError> {
+			self.0.delete(key).await
+		}
+		async fn list(&self) -> Result<Vec<String>, fog_drive_storage::StorageError> {
+			self.0.list().await
+		}
 	}
 
 	#[async_trait::async_trait]
@@ -2126,6 +2215,104 @@ mod tests {
 		assert!(!block.has_volume(&source));
 		drive.flush().await.unwrap();
 		assert_eq!(drive.read_file("/x.bin").await.unwrap(), payload);
+	}
+
+	#[tokio::test]
+	async fn rebalance_refuses_to_delete_source_if_target_is_corrupt() {
+		let dir = tempfile::tempdir().unwrap();
+		let meta = Arc::new(MetaStore::open_local(dir.path(), "meta").await.unwrap());
+		let source = Arc::new(LocalVolume::new("a", dir.path().join("a")));
+		let target = Arc::new(CorruptingVolume(LocalVolume::new("b", dir.path().join("b"))));
+		let pool = StoragePool::new(PoolOptions::default(), vec![source.clone(), target]).unwrap();
+		let drive = Drive::with_pool(meta.clone(), Arc::new(pool), DriveOptions::default());
+		drive.init().await.unwrap();
+		drive.write_file("/data", b"important").await.unwrap();
+		let original = block_meta(&meta, b"important").await;
+		assert_eq!(original.volume, "a");
+		drive.set_volume_draining("a", true).await.unwrap();
+		let report = drive.rebalance_volume("a").await.unwrap();
+		assert_eq!(report.failed, 1);
+		assert!(block_meta(&meta, b"important").await.has_volume("a"));
+		assert!(source.get(&original.object_key).await.unwrap().is_some());
+		drive.flush().await.unwrap();
+		assert_eq!(drive.read_file("/data").await.unwrap(), b"important");
+	}
+
+	#[tokio::test]
+	async fn rebalance_reports_placement_errors_without_dropping_replicas() {
+		let dir = tempfile::tempdir().unwrap();
+		let meta = Arc::new(MetaStore::open_local(dir.path(), "meta").await.unwrap());
+		let a: Arc<dyn Volume> = Arc::new(LocalVolume::new("a", dir.path().join("a")));
+		let b: Arc<dyn Volume> = Arc::new(LocalVolume::new("b", dir.path().join("b")));
+		let pool = StoragePool::new(PoolOptions { replicas: 2 }, vec![a.clone(), b.clone()]).unwrap();
+		let initial = Drive::with_pool(meta.clone(), Arc::new(pool), DriveOptions::default());
+		initial.init().await.unwrap();
+		initial.write_file("/data", b"important").await.unwrap();
+		let block = block_meta(&meta, b"important").await;
+		let c: Arc<dyn Volume> = Arc::new(UsageFailingVolume(LocalVolume::new("c", dir.path().join("c"))));
+		let pool = StoragePool::new(PoolOptions { replicas: 2 }, vec![a, b, c]).unwrap();
+		let drive = Drive::with_pool(meta.clone(), Arc::new(pool), DriveOptions::default());
+		drive.init().await.unwrap();
+		assert!(drive.rebalance_volume(&block.replicas[0].volume).await.is_err());
+		assert_eq!(block_meta(&meta, b"important").await.replicas.len(), 2);
+		assert_eq!(drive.read_file("/data").await.unwrap(), b"important");
+	}
+
+	#[tokio::test]
+	async fn rebalance_never_drops_the_only_readable_replica() {
+		let (_dir, drive, meta) = pool_fixture(2, &["a", "b"], DriveOptions::default()).await;
+		drive.write_file("/data", b"important").await.unwrap();
+		let block = block_meta(&meta, b"important").await;
+		let source = &block.replicas[0];
+		let survivor = &block.replicas[1];
+		drive.pool().require(&survivor.volume).unwrap().delete(&survivor.object_key).await.unwrap();
+		drive.set_volume_draining(&source.volume, true).await.unwrap();
+		let report = drive.rebalance_volume(&source.volume).await.unwrap();
+		assert_eq!(report.failed, 1);
+		assert!(block_meta(&meta, b"important").await.has_volume(&source.volume));
+		drive.flush().await.unwrap();
+		assert_eq!(drive.read_file("/data").await.unwrap(), b"important");
+	}
+
+	#[tokio::test]
+	async fn rebalance_recovers_from_a_corrupt_encrypted_source_replica() {
+		let options = DriveOptions { crypto_key: Some([7; 32]), ..DriveOptions::default() };
+		let (_dir, drive, meta) = pool_fixture(2, &["a", "b", "c"], options).await;
+		drive.write_file("/data", b"important").await.unwrap();
+		let block = block_meta(&meta, b"important").await;
+		let source = &block.replicas[0];
+		drive.pool().require(&source.volume).unwrap().put(&source.object_key, b"short").await.unwrap();
+		drive.set_volume_draining(&source.volume, true).await.unwrap();
+		let report = drive.rebalance_volume(&source.volume).await.unwrap();
+		assert_eq!(report.moved, 1);
+		assert_eq!(report.failed, 0);
+		assert!(!block_meta(&meta, b"important").await.has_volume(&source.volume));
+		drive.flush().await.unwrap();
+		assert_eq!(drive.read_file("/data").await.unwrap(), b"important");
+	}
+
+	#[tokio::test]
+	async fn volume_with_gc_pending_blocks_cannot_be_forgotten() {
+		let (_dir, drive, meta) = pool_fixture(1, &["a", "b"], DriveOptions::default()).await;
+		drive.write_file("/data", b"pending").await.unwrap();
+		let block = block_meta(&meta, b"pending").await;
+		drive.delete_file("/data").await.unwrap();
+		assert!(!drive.volume_is_empty(&block.volume).await.unwrap());
+		assert!(drive.forget_volume(&block.volume).await.is_err());
+		expire_gc_tasks(&meta).await;
+		assert_eq!(drive.gc().await.unwrap(), 1);
+		assert!(drive.volume_is_empty(&block.volume).await.unwrap());
+	}
+
+	#[tokio::test]
+	async fn volume_check_rejects_corrupt_metadata_and_unknown_volumes() {
+		let (_dir, drive, meta) = pool_fixture(1, &["a", "b"], DriveOptions::default()).await;
+		assert!(drive.volume_is_empty("unknown").await.is_err());
+		let mut batch = MutationBatch::new();
+		batch.put(keys::block_key(&digest_of(b"bad")), b"bad metadata".to_vec());
+		meta.apply(batch).await.unwrap();
+		assert!(drive.volume_is_empty("a").await.is_err());
+		assert!(drive.rebalance_volume("a").await.is_err());
 	}
 
 	#[tokio::test]

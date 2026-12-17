@@ -68,6 +68,9 @@ pub fn decrypt(ciphertext: &[u8], nonce: &[u8; 24], key: &[u8; 32]) -> Result<Ve
 	use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 	use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
+	if ciphertext.len() < 16 {
+		return Err(StorageError::Codec("ciphertext is shorter than its authentication tag".to_string()));
+	}
 	let cipher = XChaCha20Poly1305::new(key.into());
 	let body = &ciphertext[..ciphertext.len() - 16];
 	let tag = chacha20poly1305::Tag::clone_from_slice(&ciphertext[ciphertext.len() - 16..]);
@@ -105,6 +108,11 @@ mod tests {
 		let key = [1u8; 32];
 		let (ciphertext, nonce) = encrypt(b"payload", &key).unwrap();
 		assert!(decrypt(&ciphertext, &nonce, &[2u8; 32]).is_err());
+	}
+
+	#[test]
+	fn truncated_ciphertext_returns_an_error() {
+		assert!(decrypt(b"short", &[0; 24], &[0; 32]).is_err());
 	}
 
 	#[test]

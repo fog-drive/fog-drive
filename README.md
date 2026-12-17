@@ -71,7 +71,7 @@ The core differentiator is the **multi-object-store pool** described in [section
 ### Non-Goals (Current Phase)
 
 - Full POSIX semantics (hardlink limits, `mmap`, file locks, strict atomic `rename`)
-- Multi-writer concurrency (v1 uses **single writer + epoch fencing**, as ZeroFS does)
+- Multi-process access and multi-writer concurrency (deferred; use one process per store)
 - Cross-region strongly consistent replication
 - Built-in object storage service (we do not play RustFS's S3 gateway role)
 
@@ -247,7 +247,7 @@ metadata write -> in-memory write buffer -> (flush_interval / byte threshold / f
 - Defaults: `flush_interval_ms = 200`, `max_unflushed_bytes = 64 MiB`.
 - Only an explicit client `fsync` blocks until the WAL is durable.
 - A crash may lose up to `flush_interval` worth of **metadata** updates. For a cloud drive this is usually acceptable (equivalent to "the last few seconds of operations roll back"). Tightening to 20ms buys stronger durability at the cost of more object-store requests.
-- The metadata backend must support **conditional writes** (`put-if-not-exists`) for fencing; if it does not, configure an external lock (Redis) as a fallback.
+- Conditional writes and an external-lock fallback are design considerations for future fencing; no external lock is currently implemented.
 
 ---
 
@@ -568,7 +568,7 @@ weight = 10
 | Access protocols | FUSE / SDK / S3GW | NFS / 9P / NBD | S3 API | HTTP / WebDAV / desktop |
 | POSIX strictness | High | High | — | Relaxed (cloud-drive semantics) |
 | Versions/sharing/trash | Partial | None | Object versioning | **First-class** |
-| License | Apache-2.0 | AGPL-3.0 | Apache-2.0 | AGPL-3.0 (dual-licensed) |
+| License | Apache-2.0 | AGPL-3.0 | Apache-2.0 | AGPL-3.0-only |
 
 In one line: **ZeroFS's metadata approach + JuiceFS's chunking strategy + RustFS's multi-volume redundancy ideas, combined into an end-user cloud drive.**
 
@@ -582,7 +582,7 @@ In one line: **ZeroFS's metadata approach + JuiceFS's chunking strategy + RustFS
 | D2 | Single metadata backend, multiple data backends | SlateDB's single-writer + conditional-write constraints | Metadata cannot scale by volume; relies on compaction and caching |
 | D3 | Write data first, commit metadata after | Crashes produce orphans, never dangling pointers | Requires a reconciler to clean orphan objects |
 | D4 | Four layers: Chunk/Slice/Block | Balances random writes on large files with object-store minimum units | Requires background compaction; high implementation complexity |
-| D5 | Single writer + epoch fencing | Prevents multiple writers from corrupting LSM metadata | High availability limited to leader/standby failover |
+| D5 | Single-process operation; fencing deferred | Avoids concurrent access until coordination is designed | No automatic cross-process protection or failover |
 | D6 | Drop strict POSIX | Cloud-drive semantics are simpler and faster | Cannot be mounted painlessly as a dev filesystem |
 | D7 | Rust + Tauri | Memory safety, single binary, desktop reuses Rust | Tauri frontend ecosystem and packaging still need investment |
 | D8 | Relaxed metadata durability (200ms window) | Significantly lowers metadata request cost | Power loss may roll back the last few seconds (configurable) |
@@ -614,7 +614,9 @@ Internal working notes — known risks, open questions, naming/trademark discuss
 - Uploads split writes into at most 4 MiB blocks, upload distinct blocks concurrently (2–8 tasks based on available CPUs), and retry failed or 60-second-timed-out writes on other eligible volumes. The CLI still reads the full source into memory; a persistent local upload cache and resume are not implemented yet. The planned default local upload cache limit is 1 GiB.
 - **M2** — core done. Multi-volume pool with usage-aware placement, configurable replica count, `replicas[]` in `BlockMeta`, drain/rebalance with copy-then-commit ordering, replica-aware reads, `scrub` repair, and orphan reconciliation. CLI: `volumes`, `volume add|drain|undrain|remove`, `rebalance`, `scrub`, `gc --orphans`. Not yet validated against MinIO.
 - **CLI** — done. `fog-drive-cli` (kubectl-style: format/get/apply/delete/create/sync/gc/fsck/status/volumes/volume/rebalance/scrub) talks to the engine directly; the HTTP server crate was removed for this phase and comes back in M3 with auth. Download a file with `fd get file /path --to local-path`.
-- `fd get file /path` describes a file; `--to local-path` downloads it. Upload a file or directory with `fd apply -f local-path --dest /path`. Stop all other writers and maintenance commands before `fd gc` or `fd gc --orphans`; cross-process GC fencing is not implemented.
+- `fd get file /path` describes a file; `--to local-path` downloads it. Upload a file or directory with `fd apply -f local-path --dest /path`.
+- Cross-process protection is deferred, not implemented. Run only one `fd` process per store at a time, including reads and maintenance; never run GC concurrently with other access. This restriction is not automatically enforced.
+- Volume removal requires no remaining block references, including GC-pending blocks, and at least the configured number of replicas' worth of volumes. Invalid replica counts prevent opening the store rather than silently reducing redundancy; `fd volume add` remains available to restore a missing volume configuration. Rebalancing verifies data and durably commits its new location before removing the old copy; if deletion fails, an orphan may remain.
 
 ---
 
@@ -658,15 +660,14 @@ cargo run -p fog-drive-cli -- format \
 
 ## License
 
-`fog-drive` is released under the **GNU Affero General Public License v3.0** ([AGPL-3.0](./LICENSE)).
+`fog-drive` is released solely under the **GNU Affero General Public License v3.0 only** ([AGPL-3.0-only](./LICENSE)).
 
 ```
 Copyright (C) 2026 <copyright holder>
 
 This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU Affero General Public License as published by the Free
-Software Foundation, either version 3 of the License, or (at your option) any
-later version.
+the terms of version 3 of the GNU Affero General Public License as published by
+the Free Software Foundation.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
@@ -677,23 +678,19 @@ PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 
 | You want to... | Allowed? | Obligation |
 |---|---|---|
-| Self-host it for personal use | ✅ Yes | None |
-| Use it inside your company | ✅ Yes | None |
-| Modify it and keep the changes private | ❌ No | Must offer the modified source to network users |
-| Run it as a public hosted service | ✅ Yes | Must publish your modified source |
-| Embed it in a closed-source product | ❌ No | Requires a commercial license |
+| Self-host it or use it internally | ✅ Yes | Comply with the license if you distribute it or modify it for network users |
+| Keep modifications private | ✅ Yes | If users interact with the modified program over a network, offer them its corresponding source |
+| Run a paid hosted service | ✅ Yes | If modified, offer network users the corresponding source under AGPL-3.0 |
+| Distribute a combined product | ✅ Subject to AGPL-3.0 | Comply with the applicable source and licensing requirements |
 
-In short: **using it is free, fork-and-rehost-as-a-business is not.** AGPL §13 closes the "SaaS loophole" that GPL leaves open — if you serve the software over a network, you must offer the corresponding source to those users.
-
-### Commercial licensing
-
-The project is **dual-licensed**. Companies that cannot accept AGPL-3.0 obligations (e.g. embedding it in a closed-source product, or internal policy bans AGPL) can purchase a **commercial license** that removes the copyleft requirement.
-
-Contact `<license@example.com>` for commercial terms. This also funds ongoing development of the community edition.
+AGPL §13 requires operators of modified versions to offer corresponding source
+to users who interact with the program over a network. Refer to the
+[license text](./LICENSE) for the complete terms.
 
 ### Why not a permissive license?
 
-A permissive license (MIT / Apache-2.0) would let any cloud vendor fork `fog-drive`, host it as a paid service, and contribute nothing back — while the community edition bears the maintenance cost. AGPL-3.0 preserves full freedom for self-hosting and internal use, and keeps the hosted-service market fair.
+AGPL-3.0 preserves the freedom to use, modify, and share the project while
+requiring source availability under its distribution and network-interaction terms.
 
 ### Third-party components
 

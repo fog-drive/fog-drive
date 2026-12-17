@@ -13,7 +13,7 @@ All metadata is stored in one SlateDB database on exactly one object-store backe
 
 Writes use `WriteBatch` for atomicity. SlateDB's in-memory WAL/MemTable already coalesces durable flushes; M0 relies on that mechanism rather than adding a second user-space buffer. Explicit `flush()` / `WriteHandle::await_durable()` are exposed for tests and future `fsync` semantics.
 
-Writer fencing uses `gen/epoch`: a writer must present an epoch greater than or equal to the stored value. Multi-writer concurrency is out of scope.
+Multi-process protection and multi-writer concurrency are deferred. `gen/epoch` and an epoch-check helper exist, but startup and write operations do not enforce writer fencing. Until coordination is implemented, operators must run only one process per store at a time.
 
 ## Consequences
 

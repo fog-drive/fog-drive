@@ -40,7 +40,7 @@ Root directory is inode `1`. It is created by `MetaStore::ensure_initialized` to
 2. Block location is recorded only in `b/`. Moving or rebalancing a block updates `b/` and never `c/` or `s/`.
 3. Deletion decrements `b/` refcount. When it reaches zero, the block enters `gcq/` with `not_before = now + 24h` and is not physically deleted before that time.
 4. `d/{parent}/{name}` is the sole source of truth for name resolution; inode records copy `parent` only for fast traversal.
-5. Only one writer holds the epoch. Startup must reject an epoch lower than `gen/epoch`.
+5. Access to each store is limited to one process at a time. This is an operator-enforced restriction; cross-process locking and epoch fencing are deferred and are not enforced by the current startup or write paths.
 6. A slice's `offset`/`len` are chunk-relative; `block_offset` is the offset of the slice's first byte inside its block (nonzero after compaction or when a slice covers only part of a block).
 7. Reads take the newest slice (highest `slice_id`) covering each offset; never-written regions inside the file size read back as zeros.
 8. New blocks are content-addressed by the BLAKE3 digest of the plaintext, so identical segments deduplicate across files; `BlockMeta.refcnt` counts slice identities, not fragments created by trimming. Before retiring blocks, reference counts are reconciled against all chunk records. GC rechecks chunk references and the latest grace period before deleting.
@@ -49,7 +49,7 @@ Root directory is inode `1`. It is created by `MetaStore::ensure_initialized` to
 11. **`vol/{name}` records are a registry, not a location index.** A missing record is repaired on startup; a record without an attached volume is reported by `fsck` rather than deleted.
 12. **Data is copied before the pointer moves.** Rebalance puts the object on the target volume, commits `b/`, then deletes the source object; a crash in between leaves an orphan that `gc --orphans` removes.
 
-Reference reconciliation scans all chunk records and conservatively counts even chunks whose inode is missing; old orphaned metadata is not automatically deleted. Mutation locking only covers engine instances sharing one `MetaStore` handle, not separate processes. Stop all other writers and maintenance commands before running GC, especially `gc --orphans`; cross-process GC fencing is not implemented.
+Reference reconciliation scans all chunk records and conservatively counts even chunks whose inode is missing; old orphaned metadata is not automatically deleted. Mutation locking only covers engine instances sharing one `MetaStore` handle, not separate processes. Run only one process per store, including reads and maintenance; do not run GC concurrently with any other access.
 
 The upload checkpoint and corresponding staging-file segment are committed in one metadata batch and flushed before returning. This is only an internal building block: local caching, source verification, staging-file publication, checkpoint cleanup, cross-process locking, and `fd upload resume` are not implemented.
 
